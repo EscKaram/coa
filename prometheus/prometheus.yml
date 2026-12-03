@@ -1,0 +1,22 @@
+# Сбор метрик раз в 5 с, правила алертов вычисляются раз в 5 с.
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+
+rule_files:
+  - alerts.yml
+
+scrape_configs:
+  # Consumer Service: обязательные метрики пункта 9 и consumer_lag.
+  - job_name: warehouse-consumer
+    static_configs:
+      - targets: ["warehouse-consumer:8080"]
+
+  # Тот же consumer_lag из отдельного процесса: остаётся доступным, когда consumer остановлен.
+  - job_name: consumer-lag-exporter
+    static_configs:
+      - targets: ["consumer-lag-exporter:8080"]
+
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]

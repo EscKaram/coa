@@ -1,0 +1,13 @@
+{
+  "type": "record",
+  "name": "InventoryCounted",
+  "namespace": "warehouse.events",
+  "doc": "INVENTORY_COUNTED: инвентаризация, доступный остаток в зоне устанавливается равным пересчитанному. Версия 1.",
+  "fields": [
+    {"name": "event_id", "type": {"type": "string", "logicalType": "uuid"}},
+    {"name": "timestamp", "type": {"type": "long", "logicalType": "timestamp-millis"}},
+    {"name": "product_id", "type": "string"},
+    {"name": "zone_id", "type": "string"},
+    {"name": "counted_quantity", "type": "int", "doc": "Фактический доступный остаток, штук; >= 0"}
+  ]
+}

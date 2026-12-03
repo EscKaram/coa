@@ -1,0 +1,14 @@
+{
+  "type": "record",
+  "name": "ProductShipped",
+  "namespace": "warehouse.events",
+  "doc": "PRODUCT_SHIPPED: отгрузка доступного товара из зоны. Версия 1.",
+  "fields": [
+    {"name": "event_id", "type": {"type": "string", "logicalType": "uuid"}},
+    {"name": "timestamp", "type": {"type": "long", "logicalType": "timestamp-millis"}},
+    {"name": "product_id", "type": "string"},
+    {"name": "zone_id", "type": "string"},
+    {"name": "quantity", "type": "int", "doc": "Отгруженное количество, штук; > 0"},
+    {"name": "order_id", "type": ["null", "string"], "default": null, "doc": "Заказ, по которому отгрузка (справочно)"}
+  ]
+}

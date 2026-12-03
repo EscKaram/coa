@@ -1,0 +1,20 @@
+{
+  "type": "record",
+  "name": "OrderCreated",
+  "namespace": "warehouse.events",
+  "doc": "ORDER_CREATED: заказ на отгрузку; каждая позиция резервирует товар в указанной зоне. Версия 1.",
+  "fields": [
+    {"name": "event_id", "type": {"type": "string", "logicalType": "uuid"}},
+    {"name": "timestamp", "type": {"type": "long", "logicalType": "timestamp-millis"}},
+    {"name": "order_id", "type": "string", "doc": "Идентификатор заказа; ключ партиционирования событий заказа"},
+    {"name": "items", "type": {"type": "array", "items": {
+      "type": "record",
+      "name": "OrderItem",
+      "fields": [
+        {"name": "product_id", "type": "string"},
+        {"name": "zone_id", "type": "string", "doc": "Зона, из которой резервируется позиция"},
+        {"name": "quantity", "type": "int", "doc": "Количество, штук; > 0"}
+      ]
+    }}}
+  ]
+}

@@ -1,0 +1,47 @@
+groups:
+  - name: warehouse-consumer
+    rules:
+      # Сценарий 7: при остановленном consumer генератор (5 событий/с) доводит лаг до порога за ~10 с,
+      # алерт переходит в firing ещё через 15 с. Серии consumer и lag exporter одинаковы — берётся max.
+      - alert: ConsumerLagHigh
+        expr: sum by (group, topic) (max by (group, topic, partition) (consumer_lag)) > 50
+        for: 15s
+        labels:
+          severity: warning
+        annotations:
+          summary: "Consumer group {{ $labels.group }} lags behind {{ $labels.topic }}"
+          description: "Суммарный лаг {{ $value }} сообщений (порог 50) дольше 15 с."
+
+      - alert: ConsumerDown
+        expr: up{job="warehouse-consumer"} == 0
+        for: 15s
+        labels:
+          severity: critical
+        annotations:
+          summary: "warehouse-consumer не отвечает на /metrics"
+          description: "Prometheus не может получить метрики consumer дольше 15 с."
+
+      - alert: ConsumerUnhealthy
+        expr: consumer_healthy{job="warehouse-consumer"} == 0
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "warehouse-consumer /health возвращает 503"
+          description: "Нет подключения к Kafka или Cassandra недоступна с уровнем QUORUM."
+
+      - alert: CassandraWriteErrors
+        expr: sum(increase(cassandra_write_errors_total{job="warehouse-consumer"}[1m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Ошибки записи в Cassandra"
+          description: "{{ $value }} неудачных попыток записи batch за минуту."
+
+      - alert: EventsInDeadLetterQueue
+        expr: sum(increase(dlq_messages_total{job="warehouse-consumer"}[5m])) > 0
+        labels:
+          severity: info
+        annotations:
+          summary: "События отправлены в warehouse-events-dlq"
+          description: "{{ $value }} событий в DLQ за 5 минут."

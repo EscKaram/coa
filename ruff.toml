@@ -1,0 +1,9 @@
+line-length = 120
+target-version = "py312"
+
+[lint]
+select = ["E", "F", "W", "B", "I"]
+ignore = ["E501"]
+
+[lint.isort]
+known-first-party = ["whcommon", "app", "conftest"]

@@ -1,0 +1,325 @@
+name: smart-warehouse
+
+# Учётные данные ниже — только для локального запуска.
+
+x-cassandra-env: &cassandra-env
+  CASSANDRA_CLUSTER_NAME: warehouse-cluster
+  # Все три ноды — seed: любая из них может перезапуститься, пока работают две другие. Первый запуск идёт
+  # по очереди (cassandra-2 ждёт cassandra-1, cassandra-3 ждёт cassandra-2, см. depends_on): при параллельном
+  # старте seed-ноды могут не увидеть токены друг друга, и кластер разваливается на несогласованные представления.
+  CASSANDRA_SEEDS: cassandra-1,cassandra-2,cassandra-3
+  CASSANDRA_ENDPOINT_SNITCH: GossipingPropertyFileSnitch
+  CASSANDRA_DC: dc1
+  CASSANDRA_RACK: rack1
+  CASSANDRA_NUM_TOKENS: 16
+  MAX_HEAP_SIZE: 512M
+  HEAP_NEWSIZE: 128M
+  JVM_EXTRA_OPTS: -Dcassandra.skip_wait_for_gossip_to_settle=0
+
+x-cassandra-healthcheck: &cassandra-healthcheck
+  test: ["CMD-SHELL", "cqlsh -e 'SELECT release_version FROM system.local' >/dev/null 2>&1"]
+  interval: 10s
+  timeout: 15s
+  retries: 30
+  start_period: 120s
+  start_interval: 3s
+
+x-consumer-env: &consumer-env
+  KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+  SCHEMA_REGISTRY_URL: http://schema-registry:8081
+  KAFKA_TOPIC: warehouse-events
+  DLQ_TOPIC: warehouse-events-dlq
+  CONSUMER_GROUP: warehouse-state-consumer
+  CASSANDRA_CONTACT_POINTS: cassandra-1,cassandra-2,cassandra-3
+  CASSANDRA_LOCAL_DC: dc1
+  CASSANDRA_KEYSPACE: warehouse
+  CASSANDRA_WRITE_CONSISTENCY: QUORUM
+  CASSANDRA_READ_CONSISTENCY: QUORUM
+
+services:
+  # ---------- Kafka (KRaft, один узел: брокер + контроллер) ----------
+  kafka:
+    image: apache/kafka:3.9.1
+    hostname: kafka
+    restart: unless-stopped
+    environment:
+      CLUSTER_ID: c21hcnQtd2FyZWhvdXNlLTE
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENERS: INTERNAL://:19092,EXTERNAL://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:19092,EXTERNAL://localhost:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_HEAP_OPTS: -Xms256m -Xmx512m
+    ports:
+      - "9092:9092"
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:19092 >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 20s
+
+  schema-registry:
+    image: confluentinc/cp-schema-registry:7.9.1
+    hostname: schema-registry
+    restart: unless-stopped
+    environment:
+      SCHEMA_REGISTRY_HOST_NAME: schema-registry
+      SCHEMA_REGISTRY_LISTENERS: http://0.0.0.0:8081
+      SCHEMA_REGISTRY_KAFKASTORE_BOOTSTRAP_SERVERS: PLAINTEXT://kafka:19092
+      SCHEMA_REGISTRY_KAFKASTORE_TOPIC_REPLICATION_FACTOR: 1
+      SCHEMA_REGISTRY_SCHEMA_COMPATIBILITY_LEVEL: backward
+      SCHEMA_REGISTRY_HEAP_OPTS: -Xms128m -Xmx256m
+    ports:
+      - "8081:8081"
+    depends_on:
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8081/subjects >/dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 15s
+
+  # Однократно: топики warehouse-events (3 партиции) и warehouse-events-dlq, схемы Avro всех событий.
+  warehouse-init:
+    build:
+      context: .
+      dockerfile: wms-service/Dockerfile
+    image: smart-warehouse/wms-service:1.0.0
+    command: ["python", "-m", "app.bootstrap"]
+    environment: &wms-kafka-env
+      KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+      SCHEMA_REGISTRY_URL: http://schema-registry:8081
+      KAFKA_TOPIC: warehouse-events
+      DLQ_TOPIC: warehouse-events-dlq
+      TOPIC_PARTITIONS: 3
+      DLQ_PARTITIONS: 1
+      TOPIC_REPLICATION_FACTOR: 1
+    healthcheck:
+      disable: true
+    depends_on:
+      schema-registry:
+        condition: service_healthy
+
+  # ---------- Cassandra: кластер из 3 нод, один датацентр dc1 ----------
+  cassandra-1:
+    image: cassandra:5.0.9
+    container_name: cassandra-1
+    hostname: cassandra-1
+    restart: unless-stopped
+    environment: *cassandra-env
+    networks:
+      default:
+        ipv4_address: 172.28.60.11
+    ports:
+      - "9042:9042"
+    volumes:
+      - cassandra-1-data:/var/lib/cassandra
+    healthcheck: *cassandra-healthcheck
+
+  cassandra-2:
+    image: cassandra:5.0.9
+    container_name: cassandra-2
+    hostname: cassandra-2
+    restart: unless-stopped
+    environment: *cassandra-env
+    networks:
+      default:
+        ipv4_address: 172.28.60.12
+    volumes:
+      - cassandra-2-data:/var/lib/cassandra
+    healthcheck: *cassandra-healthcheck
+    depends_on:
+      cassandra-1:
+        condition: service_healthy
+
+  cassandra-3:
+    image: cassandra:5.0.9
+    container_name: cassandra-3
+    hostname: cassandra-3
+    restart: unless-stopped
+    environment: *cassandra-env
+    networks:
+      default:
+        ipv4_address: 172.28.60.13
+    volumes:
+      - cassandra-3-data:/var/lib/cassandra
+    healthcheck: *cassandra-healthcheck
+    depends_on:
+      cassandra-2:
+        condition: service_healthy
+
+  # Однократно при каждом старте: keyspace (NetworkTopologyStrategy, dc1: 3) и таблицы, consumer-service/migrations.
+  cassandra-migrations:
+    build:
+      context: .
+      dockerfile: consumer-service/Dockerfile
+    image: smart-warehouse/consumer-service:1.0.0
+    command: ["python", "-m", "app.migrate"]
+    environment:
+      <<: *consumer-env
+      CASSANDRA_EXPECTED_NODES: 3
+    healthcheck:
+      disable: true
+    depends_on:
+      cassandra-1:
+        condition: service_healthy
+      cassandra-2:
+        condition: service_healthy
+      cassandra-3:
+        condition: service_healthy
+
+  # ---------- Сервисы ----------
+  warehouse-consumer:
+    image: smart-warehouse/consumer-service:1.0.0
+    build:
+      context: .
+      dockerfile: consumer-service/Dockerfile
+    restart: unless-stopped
+    environment:
+      <<: *consumer-env
+      HTTP_PORT: 8080
+    ports:
+      - "8080:8080"
+    depends_on:
+      warehouse-init:
+        condition: service_completed_successfully
+      cassandra-migrations:
+        condition: service_completed_successfully
+
+  # Лаг группы warehouse-state-consumer по данным Kafka; продолжает работать, когда consumer остановлен.
+  consumer-lag-exporter:
+    image: smart-warehouse/consumer-service:1.0.0
+    build:
+      context: .
+      dockerfile: consumer-service/Dockerfile
+    command: ["python", "-m", "app.lag_exporter"]
+    restart: unless-stopped
+    environment:
+      <<: *consumer-env
+      HTTP_PORT: 8080
+    depends_on:
+      warehouse-init:
+        condition: service_completed_successfully
+
+  wms-service:
+    image: smart-warehouse/wms-service:1.0.0
+    build:
+      context: .
+      dockerfile: wms-service/Dockerfile
+    restart: unless-stopped
+    environment:
+      <<: *wms-kafka-env
+      GENERATOR_ENABLED: ${GENERATOR_ENABLED:-true}
+      GENERATOR_RATE: ${GENERATOR_RATE:-5}
+      GENERATOR_SEED: 42
+    ports:
+      - "8000:8000"
+    depends_on:
+      warehouse-init:
+        condition: service_completed_successfully
+      # Генератор начинает поток, когда consumer уже читает топик (см. app/generator.py).
+      warehouse-consumer:
+        condition: service_healthy
+
+  # ---------- Мониторинг ----------
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+      - --web.enable-lifecycle
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus:/etc/prometheus:ro
+      - prometheus-data:/prometheus
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:9090/-/ready"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  grafana:
+    image: grafana/grafana:11.6.0
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/warehouse.json
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:3000/api/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+    depends_on:
+      prometheus:
+        condition: service_healthy
+
+  # ---------- Тесты: docker compose --profile test run --rm tests ----------
+  tests:
+    profiles: ["test"]
+    build:
+      context: .
+      dockerfile: tests/Dockerfile
+    image: smart-warehouse/tests:1.0.0
+    environment:
+      WMS_URL: http://wms-service:8000
+      CONSUMER_URL: http://warehouse-consumer:8080
+      KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+      SCHEMA_REGISTRY_URL: http://schema-registry:8081
+      CASSANDRA_CONTACT_POINTS: cassandra-1,cassandra-2,cassandra-3
+      PROMETHEUS_URL: http://prometheus:9090
+      GRAFANA_URL: http://grafana:3000
+    volumes:
+      - ./.test-state:/state
+    depends_on:
+      wms-service:
+        condition: service_healthy
+      grafana:
+        condition: service_healthy
+
+# Ноды Cassandra получают постоянные адреса 172.28.60.11–13, остальные контейнеры — адреса из 172.28.60.128/25.
+# Иначе остановленная нода может вернуться с адресом другой ноды (Docker раздаёт освободившиеся адреса), и
+# Cassandra откажется её запускать: «A node with address ... already exists».
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.28.60.0/24
+          ip_range: 172.28.60.128/25
+
+volumes:
+  kafka-data:
+  cassandra-1-data:
+  cassandra-2-data:
+  cassandra-3-data:
+  prometheus-data:
+  grafana-data:

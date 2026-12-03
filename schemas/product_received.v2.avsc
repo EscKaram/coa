@@ -1,0 +1,14 @@
+{
+  "type": "record",
+  "name": "ProductReceived",
+  "namespace": "warehouse.events",
+  "doc": "PRODUCT_RECEIVED: приёмка товара в зону склада. Версия 2: необязательное поле supplier_id (BACKWARD-совместимо с v1).",
+  "fields": [
+    {"name": "event_id", "type": {"type": "string", "logicalType": "uuid"}, "doc": "Уникальный идентификатор события; ключ идемпотентности"},
+    {"name": "timestamp", "type": {"type": "long", "logicalType": "timestamp-millis"}, "doc": "Время операции на складе, UTC, миллисекунды от Unix epoch"},
+    {"name": "product_id", "type": "string", "doc": "SKU товара; ключ партиционирования"},
+    {"name": "zone_id", "type": "string", "doc": "Зона приёмки"},
+    {"name": "quantity", "type": "int", "doc": "Принятое количество, штук; должно быть > 0 (проверяет consumer)"},
+    {"name": "supplier_id", "type": ["null", "string"], "default": null, "doc": "Поставщик партии; в событиях v1 отсутствует (читается как null)"}
+  ]
+}

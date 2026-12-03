@@ -1,0 +1,14 @@
+{
+  "type": "record",
+  "name": "ProductReleased",
+  "namespace": "warehouse.events",
+  "doc": "PRODUCT_RELEASED: снятие резерва, товар возвращается в доступный. Версия 1.",
+  "fields": [
+    {"name": "event_id", "type": {"type": "string", "logicalType": "uuid"}},
+    {"name": "timestamp", "type": {"type": "long", "logicalType": "timestamp-millis"}},
+    {"name": "product_id", "type": "string"},
+    {"name": "zone_id", "type": "string"},
+    {"name": "quantity", "type": "int", "doc": "Освобождаемое количество, штук; > 0"},
+    {"name": "order_id", "type": ["null", "string"], "default": null, "doc": "Заказ, с которого снят резерв (справочно)"}
+  ]
+}

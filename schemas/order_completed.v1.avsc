@@ -1,0 +1,11 @@
+{
+  "type": "record",
+  "name": "OrderCompleted",
+  "namespace": "warehouse.events",
+  "doc": "ORDER_COMPLETED: заказ отгружен; зарезервированные позиции списываются из резерва. Версия 1.",
+  "fields": [
+    {"name": "event_id", "type": {"type": "string", "logicalType": "uuid"}},
+    {"name": "timestamp", "type": {"type": "long", "logicalType": "timestamp-millis"}},
+    {"name": "order_id", "type": "string"}
+  ]
+}

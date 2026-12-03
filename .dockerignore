@@ -1,0 +1,13 @@
+.git
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+.venv
+.idea
+.vscode
+.test-state
+*.mhtml
+generated
+docs
+grafana
+prometheus

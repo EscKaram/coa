@@ -1,0 +1,14 @@
+{
+  "type": "record",
+  "name": "ProductMoved",
+  "namespace": "warehouse.events",
+  "doc": "PRODUCT_MOVED: перемещение доступного товара между зонами. Версия 1.",
+  "fields": [
+    {"name": "event_id", "type": {"type": "string", "logicalType": "uuid"}},
+    {"name": "timestamp", "type": {"type": "long", "logicalType": "timestamp-millis"}},
+    {"name": "product_id", "type": "string"},
+    {"name": "from_zone_id", "type": "string"},
+    {"name": "to_zone_id", "type": "string"},
+    {"name": "quantity", "type": "int", "doc": "Перемещаемое количество, штук; > 0"}
+  ]
+}
